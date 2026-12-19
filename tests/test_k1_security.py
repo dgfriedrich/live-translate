@@ -69,3 +69,20 @@ def test_k1_ws_rejects_unauthorized_and_records_valid_wav(tmp_path: Path) -> Non
         assert wf.getsampwidth() == 2
         assert wf.getframerate() == 16000
         assert wf.getnframes() == 1600
+
+
+def test_k1_ws_honors_max_seconds_cap(tmp_path: Path) -> None:
+    wav_path = tmp_path / "k1_capped.wav"
+    app = create_k1_app(out_path=wav_path, expected_token="tok-cap", max_seconds=0.1)
+    client = TestClient(app)
+
+    # Send 0.2s of PCM -> server should cap cleanly at 0.1s (1600 samples)
+    pcm = (np.ones(3200, dtype=np.int16) * 2000).tobytes()
+    with client.websocket_connect(
+        "/ws/k1?token=tok-cap", headers={"origin": "chrome-extension://ext123"}
+    ) as ws:
+        ws.send_bytes(pcm)
+
+    with wave.open(str(wav_path), "rb") as wf:
+        assert wf.getnframes() == 1600
+
