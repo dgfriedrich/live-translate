@@ -49,9 +49,19 @@ def analyze_pcm16(pcm_bytes: bytes, sample_rate: int = 16000) -> dict[str, float
     }
 
 
-def create_k1_app(out_path: Path, expected_token: str, sample_rate: int = 16000) -> FastAPI:
+def create_k1_app(
+    out_path: Path,
+    expected_token: str,
+    sample_rate: int = 16000,
+    max_seconds: float | None = None,
+) -> FastAPI:
     app = FastAPI(title="K1 DAZN Capture Recorder")
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    max_bytes = (
+        round(max_seconds * sample_rate * 2)
+        if max_seconds is not None and max_seconds > 0
+        else None
+    )
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -70,13 +80,22 @@ def create_k1_app(out_path: Path, expected_token: str, sample_rate: int = 16000)
         await ws.accept()
         print(f"[K1] Connected from {origin}. Recording 16 kHz mono PCM -> {out_path}")
         chunks: list[bytes] = []
+        total_bytes = 0
         try:
             while True:
                 msg = await ws.receive()
                 if msg["type"] == "websocket.disconnect":
                     break
                 if msg.get("bytes"):
-                    chunks.append(msg["bytes"])
+                    chunk = msg["bytes"]
+                    if max_bytes is not None and total_bytes + len(chunk) >= max_bytes:
+                        remaining = max(0, max_bytes - total_bytes)
+                        if remaining:
+                            chunks.append(chunk[:remaining])
+                        await ws.close(code=status.WS_1000_NORMAL_CLOSURE, reason="Reached --seconds limit")
+                        break
+                    chunks.append(chunk)
+                    total_bytes += len(chunk)
                 elif msg.get("text") and '"stop"' in msg["text"]:
                     break
         except WebSocketDisconnect:
@@ -107,6 +126,12 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (keep 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8765, help="Port (default 8765)")
     parser.add_argument("--token", default=None, help="Optional fixed auth token")
+    parser.add_argument(
+        "--seconds",
+        type=float,
+        default=None,
+        help="Optional server-side recording cap in seconds (default: controlled by extension)",
+    )
     args = parser.parse_args()
 
     token = args.token or secrets.token_urlsafe(16)
@@ -117,10 +142,12 @@ def main() -> None:
     print(f"  WebSocket : ws://{args.host}:{args.port}/ws/k1")
     print(f"  Auth Token: {token}")
     print(f"  Output WAV: {out_path}")
+    if args.seconds:
+        print(f"  Max Length: {args.seconds:.1f}s")
     print("Paste the Auth Token into the K1 Brave extension popup, then record.")
     print("=" * 68)
 
-    app = create_k1_app(out_path=out_path, expected_token=token)
+    app = create_k1_app(out_path=out_path, expected_token=token, max_seconds=args.seconds)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 
