@@ -1,0 +1,25 @@
+# Python & tooling
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# Private broadcast recordings, transcripts & outputs (never commit to public repo)
+clips/
+outputs/
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.ogg
+*.webm
+*.pcm
+
+# Local secrets & OS junk
+.env
+.token
+.DS_Store

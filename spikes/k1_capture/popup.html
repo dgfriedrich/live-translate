@@ -1,0 +1,98 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>K1 Capture Test</title>
+    <style>
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        width: 300px;
+        margin: 12px;
+        color: #111;
+      }
+      h3 {
+        margin: 0 0 8px 0;
+        font-size: 14px;
+      }
+      label {
+        display: block;
+        font-size: 11px;
+        color: #444;
+        margin-top: 8px;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 5px 6px;
+        margin-top: 2px;
+        font-size: 12px;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      button {
+        flex: 1;
+        padding: 7px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+        border-radius: 5px;
+      }
+      #startBtn {
+        background: #0b6e4f;
+        color: #fff;
+      }
+      #stopBtn {
+        background: #c1121f;
+        color: #fff;
+      }
+      .meter-bg {
+        height: 8px;
+        background: #e5e7eb;
+        border-radius: 4px;
+        margin-top: 10px;
+        overflow: hidden;
+      }
+      #meterFill {
+        height: 100%;
+        width: 0%;
+        background: #0b6e4f;
+        transition: width 0.15s linear;
+      }
+      #stats {
+        font-size: 11px;
+        margin-top: 8px;
+        color: #333;
+        line-height: 1.5;
+      }
+      #error {
+        font-size: 11px;
+        color: #c1121f;
+        margin-top: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <h3>K1 — DAZN Tab Audio Capture Test</h3>
+    <label>Local WebSocket URL
+      <input id="wsUrl" type="text" value="ws://127.0.0.1:8765/ws/k1" />
+    </label>
+    <label>Auth Token (from <code>uv run k1-server</code>)
+      <input id="token" type="text" placeholder="Paste token printed in Terminal" />
+    </label>
+    <label>Duration (seconds)
+      <input id="duration" type="number" min="5" max="600" value="60" />
+    </label>
+    <div class="row">
+      <button id="startBtn">Record Tab Audio</button>
+      <button id="stopBtn">Stop</button>
+    </div>
+    <div class="meter-bg"><div id="meterFill"></div></div>
+    <div id="stats">Status: Idle</div>
+    <div id="error"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>

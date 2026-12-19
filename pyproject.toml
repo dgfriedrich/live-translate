@@ -1,0 +1,52 @@
+[project]
+name = "live-translate"
+version = "0.1.0"
+description = "On-device European Portuguese to British English live football audio translator for Apple Silicon (MLX)"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "websockets>=13.0",
+    "numpy>=1.26.0,<3.0",
+    "pyyaml>=6.0.2",
+    "httpx>=0.28.0",
+    # Apple Silicon MLX stack (installed automatically on macOS arm64)
+    "mlx-audio>=0.6.12; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx-lm>=0.32.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "misaki[en]>=0.9.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "soundfile>=0.12.1",
+]
+
+[project.optional-dependencies]
+whisper = [
+    "mlx-whisper>=0.4.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+k1-server = "spikes.k1_recorder_server:main"
+k2-asr = "spikes.k2_asr_bench:main"
+k3-mt = "spikes.k3_mt_eval:main"
+k4-load = "spikes.k4_load_test:main"
+audition-lexicon = "engine.speak:audition_cli"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["engine", "spikes", "bench"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100

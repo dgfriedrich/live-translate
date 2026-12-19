@@ -1,0 +1,69 @@
+# European Portuguese (pt-PT) -> British English (en-GB) Football Glossary
+# CRITICAL RULE: Only "golo" / "autogolo" may announce a scored goal.
+# "baliza" refers to the goal frame/net ("à baliza" = on target), NEVER "Goal!".
+
+strict_rules:
+  - "Only translate 'golo' as a scored goal ('Goal!'). NEVER announce a goal for 'baliza', 'à baliza', 'ao poste', or 'à trave'."
+  - "Use British football terms: pitch, keeper, nil, corner, offside, free kick, stoppage time, extra time, throw-in."
+  - "Use surnames only after first mention. Never invent a player, team, goal, penalty, or card."
+  - "Keep negations intact (e.g., 'não há penálti' -> 'no penalty', 'fora de jogo' -> 'offside')."
+  - "If the input is filler, hesitation, or unintelligible stadium noise, output exactly <skip>."
+
+critical_event_keywords_pt:
+  - golo
+  - autogolo
+  - penálti
+  - penalti
+  - grande penalidade
+  - cartão
+  - cartao
+  - vermelho
+  - amarelo
+  - expulsão
+  - expulsao
+  - expulso
+  - var
+  - fora de jogo
+  - substituição
+  - substituicao
+  - anulado
+  - invalidado
+
+terms:
+  golo: "goal (scored — only noun that may produce 'Goal!')"
+  autogolo: "own goal"
+  baliza: "the goal / the net / the target (the frame — NEVER 'Goal!')"
+  à baliza: "on target / at goal"
+  ao poste: "off the post (not a goal)"
+  à trave: "off the crossbar (not a goal)"
+  guarda-redes: "keeper / goalkeeper"
+  fora de jogo: "offside"
+  pontapé de canto: "corner / corner kick"
+  canto: "corner"
+  grande penalidade: "penalty"
+  penálti: "penalty"
+  remate: "shot / strike"
+  defesa: "save (by keeper) or defender/defence (by context)"
+  lançamento lateral: "throw-in"
+  lateral: "full-back (or throw-in by context)"
+  livre: "free kick"
+  livre direto: "direct free kick"
+  pontapé de baliza: "goal kick"
+  relvado: "pitch"
+  árbitro: "referee"
+  árbitro assistente: "assistant referee / linesman"
+  cartão amarelo: "yellow card / booking"
+  cartão vermelho: "red card / sent off"
+  trinco: "holding midfielder"
+  extremo: "winger"
+  ponta de lança: "striker / centre-forward"
+  médio: "midfielder"
+  central: "centre-back"
+  cruzamento: "cross"
+  contra-ataque: "counter-attack"
+  prolongamento: "extra time (30-minute knockout period, NOT stoppage time)"
+  descontos: "stoppage time / added time"
+  tempo de compensação: "stoppage time / added time"
+  intervalo: "half-time"
+  apito final: "full-time whistle"
+  zero: "nil (in scores, e.g. dois-zero -> two-nil)"

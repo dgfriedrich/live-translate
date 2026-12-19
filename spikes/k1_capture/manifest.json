@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Live Translate K1 — DAZN Capture Smoke Test",
+  "version": "0.1.0",
+  "description": "Phase 0 K1 test: captures audio from the active Brave tab (e.g. dazn.com/en-PT/), replays it locally, and streams 16 kHz PCM to 127.0.0.1:8765.",
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8765/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "K1 Audio Capture Test"
+  }
+}
