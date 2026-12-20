@@ -16,7 +16,13 @@ from engine.match.squads import (
     parse_squad_text,
 )
 from engine.names import NameResolver
+from engine.protocols import Phrase
 from engine.speak import apply_pronunciation_lexicon, trim_silence
+from engine.translate import (
+    build_translation_messages,
+    clean_translation_output,
+    slice_cached_suffix_tokens,
+)
 
 
 def test_name_resolver_fixes_phonetic_typos_without_touching_stopwords() -> None:
@@ -27,6 +33,7 @@ def test_name_resolver_fixes_phonetic_typos_without_touching_stopwords() -> None
             "Morten Hjulmand",
             "Serhou Guirassy",
             "Nico Schlotterbeck",
+            "RB Leipzig",
             "Borussia Dortmund",
         ]
     )
@@ -37,8 +44,9 @@ def test_name_resolver_fixes_phonetic_typos_without_touching_stopwords() -> None
     assert len(res.replacements) == 2
 
     dazn = resolver.resolve(
-        "Tínhamos ali o Guiraci. Oferece a bola a Nico Schlatterbeck. Lançamentos para o Porúcia Dortmund."
+        "O primeiro remate é do Leipzig. Tínhamos ali o Guiraci. Oferece a bola a Nico Schlatterbeck. Lançamentos para o Porúcia Dortmund."
     )
+    assert "do Leipzig." in dazn.text
     assert "Guirassy" in dazn.text
     assert "Nico Schlotterbeck" in dazn.text
     assert "Borussia Dortmund" in dazn.text
@@ -111,3 +119,27 @@ def test_wer_and_squad_name_recall_metrics() -> None:
 
     rec, ment, ratio = squad_name_recall(ref, hyp, ["Viktor Gyökeres", "Francisco Trincão"])
     assert (rec, ment, ratio) == (2, 2, 1.0)
+
+
+def test_translation_messages_prefix_slicing_and_clean_output() -> None:
+    ph = Phrase(text="Oferece a bola a Nico Schlotterbeck.", t_start=0.0, t_end=1.5, t_ready=2.0)
+    msgs = build_translation_messages(
+        "SYS",
+        ph,
+        history=[("Este é Orbán.", "This is Orbán.")],
+        concise=True,
+    )
+    assert [m["role"] for m in msgs] == ["system", "user", "assistant", "user"]
+    assert msgs[-1]["content"].endswith("Oferece a bola a Nico Schlotterbeck.")
+    assert "[Concise" in msgs[-1]["content"]
+
+    assert slice_cached_suffix_tokens([1, 2, 3, 4, 5], [1, 2, 3]) == [4, 5]
+    assert slice_cached_suffix_tokens([1, 9, 3, 4, 5], [1, 2, 3]) is None
+
+    assert clean_translation_output("<think>reasoning</think>\nHe lays it off to Schlotterbeck.") == (
+        "He lays it off to Schlotterbeck.",
+        False,
+    )
+    assert clean_translation_output("<think>unclosed reasoning...") == ("", True)
+    assert clean_translation_output("<skip>") == ("", True)
+

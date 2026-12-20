@@ -1,11 +1,12 @@
 """Continuation football translator on Apple Silicon MLX (Qwen3 / TranslateGemma).
 
 Features:
-  - Fixed system prompt KV-cache prefix (trimmed back to prefix length after each phrase
-    when supported by the model cache, falling back gracefully if not trimmable).
-  - Translates as a continuation using the last 3 (pt, en) pairs.
+  - Formats multi-turn ChatML history cleanly via tokenizer.apply_chat_template(..., enable_thinking=False).
+  - Reuses a prefilled KV prefix cache for the fixed system prompt ONLY when the tokenized
+    full prompt matches the cached prefix token-for-token (eliminating raw prompt mismatch
+    and Qwen3 thinking-mode leaks).
+  - Deterministic greedy decoding (temp=0.0) so small 1.7B/4B models stay crisp and faithful.
   - Yields control back to MLXExecutor every N tokens so streaming ASR is never starved.
-  - Supports <skip> for filler/crowd noise without unpredictable <wait> tokens.
 """
 
 from __future__ import annotations
@@ -18,41 +19,54 @@ from engine.gpu import MLXExecutor, Priority
 from engine.protocols import MatchContext, Phrase, TranslationResult
 
 THINK_TAG_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
+UNCLOSED_THINK_RE = re.compile(r"<think>.*", flags=re.DOTALL | re.IGNORECASE)
 
 
-def build_continuation_user_prompt(
+def build_translation_messages(
+    system_prompt: str,
     phrase: Phrase,
     history: list[tuple[str, str]],
     *,
     concise: bool = False,
-) -> str:
-    """Build compact continuation prompt using recent source/target pairs."""
-    lines: list[str] = []
-    if history:
-        lines.append("Recent context (continue smoothly; do not repeat already-spoken English):")
-        for pt, en in history[-3:]:
-            lines.append(f"  PT: {pt}")
-            lines.append(f"  EN: {en}")
-        lines.append("")
+) -> list[dict[str, str]]:
+    """Build multi-turn chat messages so instruct models translate cleanly as a continuation."""
+    messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+    for pt, en in history[-3:]:
+        if pt.strip() and en.strip():
+            messages.append({"role": "user", "content": pt.strip()})
+            messages.append({"role": "assistant", "content": en.strip()})
+
+    user_parts: list[str] = []
     if phrase.uncertain_tokens:
-        lines.append(
-            f"Uncertain player name(s): {', '.join(phrase.uncertain_tokens)} "
-            "(do NOT guess a player; use 'he' or position if unsure)."
+        user_parts.append(
+            f"[Uncertain name: {', '.join(phrase.uncertain_tokens)} — do not guess a player]"
         )
-    style = "Be extra concise (punchy 4-8 words max)." if concise else "Keep it natural and punchy."
-    lines.append(f"Translate the next PT-PT commentary chunk to spoken EN-GB. {style}")
-    lines.append(f"PT: {phrase.text}")
-    lines.append("EN:")
-    return "\n".join(lines)
+    if concise:
+        user_parts.append("[Concise, max 8 words]")
+    user_parts.append(phrase.text.strip())
+    messages.append({"role": "user", "content": " ".join(user_parts)})
+    return messages
+
+
+def slice_cached_suffix_tokens(
+    full_tokens: list[int],
+    prefix_tokens: list[int],
+) -> list[int] | None:
+    """Return suffix tokens after prefix_tokens if full_tokens begins with an exact prefix match."""
+    if not prefix_tokens or len(full_tokens) <= len(prefix_tokens):
+        return None
+    if full_tokens[: len(prefix_tokens)] == prefix_tokens:
+        return full_tokens[len(prefix_tokens) :]
+    return None
 
 
 def clean_translation_output(raw: str) -> tuple[str, bool]:
     """Strip any reasoning tags/quotes and detect <skip>."""
-    cleaned = THINK_TAG_RE.sub("", raw).strip()
+    cleaned = THINK_TAG_RE.sub("", raw)
+    cleaned = UNCLOSED_THINK_RE.sub("", cleaned).strip()
     cleaned = cleaned.strip('"').strip("'").strip()
     if not cleaned or "<skip>" in cleaned.lower():
         return "", True
-    # Keep first line only in case small model adds trailing commentary
     first_line = cleaned.splitlines()[0].strip()
     if not first_line or "<skip>" in first_line.lower():
         return "", True
@@ -60,14 +74,14 @@ def clean_translation_output(raw: str) -> tuple[str, bool]:
 
 
 class QwenMLXTranslator:
-    """MLX-LM translator with KV prefix cache reuse and cooperative GPU yielding."""
+    """MLX-LM translator with exact-token KV prefix cache reuse and cooperative GPU yielding."""
 
     def __init__(
         self,
         model_id: str = "mlx-community/Qwen3-1.7B-4bit",
         *,
         executor: MLXExecutor | None = None,
-        max_output_tokens: int = 28,
+        max_output_tokens: int = 32,
         yield_every_n_tokens: int = 4,
     ) -> None:
         self.model_id = model_id
@@ -79,7 +93,7 @@ class QwenMLXTranslator:
         self._system_prompt: str = ""
         self._context = MatchContext()
         self._prefix_cache: Any = None
-        self._prefix_len: int = 0
+        self._prefix_tokens: list[int] = []
         self._can_trim_cache: bool = False
 
     def _run_gpu(self, fn):
@@ -98,12 +112,38 @@ class QwenMLXTranslator:
         self._context = context
         self._system_prompt = system_prompt
         self._prefix_cache = None
-        self._prefix_len = 0
+        self._prefix_tokens = []
+        self._can_trim_cache = False
         if self._model is not None:
             self._build_prefix_cache()
 
+    def _apply_template(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        add_generation_prompt: bool,
+    ) -> str:
+        try:
+            return self._tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=add_generation_prompt,
+                enable_thinking=False,
+            )
+        except TypeError:
+            try:
+                return self._tokenizer.apply_chat_template(
+                    messages,
+                    tokenize=False,
+                    add_generation_prompt=add_generation_prompt,
+                )
+            except (AttributeError, TypeError, ValueError):
+                return "\n".join(f"{m['role']}: {m['content']}" for m in messages)
+        except (AttributeError, ValueError):
+            return "\n".join(f"{m['role']}: {m['content']}" for m in messages)
+
     def _build_prefix_cache(self) -> None:
-        """Prefill KV cache for the fixed system prompt if model supports trimmable cache."""
+        """Prefill KV cache for the exact tokenized system turn if model supports trimmable cache."""
         if not self._system_prompt or self._model is None or self._tokenizer is None:
             return
         try:
@@ -113,53 +153,27 @@ class QwenMLXTranslator:
                 make_prompt_cache,
             )
 
-            def _prefill() -> tuple[Any, int, bool]:
+            def _prefill() -> tuple[Any, list[int], bool]:
                 cache = make_prompt_cache(self._model)
-                trimmable = bool(can_trim_prompt_cache(cache))
-                if not trimmable:
-                    return None, 0, False
-                prefix_text = self._format_system_prefix()
-                tokens = self._tokenizer.encode(prefix_text)
+                if not bool(can_trim_prompt_cache(cache)):
+                    return None, [], False
+                prefix_text = self._apply_template(
+                    [{"role": "system", "content": self._system_prompt}],
+                    add_generation_prompt=False,
+                )
+                tokens = list(self._tokenizer.encode(prefix_text))
+                if not tokens:
+                    return None, [], False
                 arr = mx.array([tokens])
                 self._model(arr, cache=cache)
                 mx.eval([c.state for c in cache if hasattr(c, "state")])
-                return cache, len(tokens), True
+                return cache, tokens, True
 
-            self._prefix_cache, self._prefix_len, self._can_trim_cache = self._run_gpu(_prefill)
+            self._prefix_cache, self._prefix_tokens, self._can_trim_cache = self._run_gpu(_prefill)
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
             self._prefix_cache = None
-            self._prefix_len = 0
+            self._prefix_tokens = []
             self._can_trim_cache = False
-
-    def _format_system_prefix(self) -> str:
-        messages = [{"role": "system", "content": self._system_prompt}]
-        try:
-            return self._tokenizer.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=False
-            )
-        except (AttributeError, TypeError, ValueError):
-            return f"System: {self._system_prompt}\n"
-
-    def _format_full_prompt(self, user_content: str) -> str:
-        messages = [
-            {"role": "system", "content": self._system_prompt},
-            {"role": "user", "content": user_content},
-        ]
-        try:
-            # Disable Qwen3 thinking mode so decode stays fast (~10-20 tokens)
-            return self._tokenizer.apply_chat_template(
-                messages,
-                tokenize=False,
-                add_generation_prompt=True,
-                enable_thinking=False,
-            )
-        except TypeError:
-            try:
-                return self._tokenizer.apply_chat_template(
-                    messages, tokenize=False, add_generation_prompt=True
-                )
-            except (AttributeError, TypeError, ValueError):
-                return f"{self._system_prompt}\n\n{user_content}"
 
     def translate(
         self,
@@ -170,27 +184,42 @@ class QwenMLXTranslator:
     ) -> TranslationResult:
         self.load()
         t0 = time.perf_counter()
-        user_prompt = build_continuation_user_prompt(phrase, history, concise=concise)
 
         from mlx_lm.generate import stream_generate  # type: ignore[import-not-found]
         from mlx_lm.models.cache import trim_prompt_cache  # type: ignore[import-not-found]
 
-        use_cache = self._can_trim_cache and self._prefix_cache is not None
-        if use_cache:
-            prompt_text = f"\nUser: {user_prompt}\nAssistant:"
-            cache = self._prefix_cache
-        else:
-            prompt_text = self._format_full_prompt(user_prompt)
-            cache = None
+        try:
+            from mlx_lm.sample_utils import make_sampler  # type: ignore[import-not-found]
+
+            sampler = make_sampler(temp=0.0)
+        except ImportError:
+            sampler = None
+
+        messages = build_translation_messages(
+            self._system_prompt, phrase, history, concise=concise
+        )
+        full_prompt = self._apply_template(messages, add_generation_prompt=True)
+        full_tokens = list(self._tokenizer.encode(full_prompt))
+
+        suffix_tokens = (
+            slice_cached_suffix_tokens(full_tokens, self._prefix_tokens)
+            if self._can_trim_cache and self._prefix_cache is not None
+            else None
+        )
+        use_cache = suffix_tokens is not None
+        prompt_tokens = suffix_tokens if use_cache else full_tokens
+        cache = self._prefix_cache if use_cache else None
+
+        gen_kwargs: dict[str, Any] = {
+            "prompt": prompt_tokens,
+            "max_tokens": self.max_output_tokens,
+            "prompt_cache": cache,
+        }
+        if sampler is not None:
+            gen_kwargs["sampler"] = sampler
 
         pieces: list[str] = []
-        gen = stream_generate(
-            self._model,
-            self._tokenizer,
-            prompt=prompt_text,
-            max_tokens=self.max_output_tokens,
-            prompt_cache=cache,
-        )
+        gen = stream_generate(self._model, self._tokenizer, **gen_kwargs)
 
         # Pull tokens in small batches through MLXExecutor so ASR/TTS can preempt
         finished = False
@@ -211,9 +240,11 @@ class QwenMLXTranslator:
             pieces.extend(batch_texts)
 
         if use_cache and self._prefix_cache is not None:
+            prefix_len = len(self._prefix_tokens)
+
             def _trim() -> None:
-                cur_offset = getattr(self._prefix_cache[0], "offset", self._prefix_len)
-                extra = max(0, int(cur_offset) - self._prefix_len)
+                cur_offset = getattr(self._prefix_cache[0], "offset", prefix_len)
+                extra = max(0, int(cur_offset) - prefix_len)
                 if extra > 0:
                     trim_prompt_cache(self._prefix_cache, extra)
 
