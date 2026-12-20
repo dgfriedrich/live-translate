@@ -55,8 +55,13 @@ def main() -> None:
 
     squad_names: list[str] = []
     if args.squad and args.squad.exists():
-        squad_names = parse_squad_text(args.squad.read_text(encoding="utf-8")).players
-        print(f"[K2] Loaded {len(squad_names)} squad players for post-ASR NameResolver")
+        ctx = parse_squad_text(args.squad.read_text(encoding="utf-8"))
+        squad_names = [
+            n
+            for n in [ctx.home_team, ctx.away_team, *ctx.coaches, *ctx.players]
+            if n
+        ]
+        print(f"[K2] Loaded {len(squad_names)} match entities (teams/coaches/players) for NameResolver")
 
     gate = SpeechGate(sample_rate=16000)
     backend = VoxtralMLXBackend(model_id=args.model)

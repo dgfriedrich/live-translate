@@ -90,7 +90,7 @@ def test_deduplicate_overlap_strips_matching_prefix() -> None:
 
 def test_asr_soft_and_hard_rotation_and_unexpected_cap_recovery() -> None:
     # Simulate a backend that stops early after 10 tokens (like the 4,096 token bug)
-    backend = FakeASRBackend(forced_cap=10, words=["passe", "cruzamento", "remate", "defesa"])
+    backend = FakeASRBackend(forced_cap=10, words=[" passe", " cruzamento", " remate", " defesa"])
     asr = RotatingStreamingASR(
         backend,
         sample_rate=16000,
@@ -115,3 +115,22 @@ def test_asr_soft_and_hard_rotation_and_unexpected_cap_recovery() -> None:
     assert len(all_tokens) >= 20
     # Timestamps should be non-negative and derived from token positions
     assert all(tok.t_start >= 0.0 and tok.t_end >= tok.t_start for tok in all_tokens)
+
+
+def test_bpe_subword_assembly_preserves_whole_words_and_punctuation() -> None:
+    deltas = [
+        "extraordin", "ário", " porque", " a", " equip", "a",
+        " contra", "-", "ata", "que", " Leipzig", ".", " T", "ính", "amos",
+        " Gui", "ra", "ci", ".",
+    ]
+    backend = FakeASRBackend(words=deltas)
+    asr = RotatingStreamingASR(backend, sample_rate=16000, transcription_delay_ms=480)
+    frame = np.zeros(1280, dtype=np.float32)  # 80 ms per token
+    tokens = []
+    for _ in range(len(deltas)):
+        tokens.extend(asr.feed_and_step(frame))
+    tokens.extend(asr.close())
+
+    assembled = " ".join(t.text for t in tokens)
+    assert assembled == "extraordinário porque a equipa contra-ataque Leipzig. Tínhamos Guiraci."
+

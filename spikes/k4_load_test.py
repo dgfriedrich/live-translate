@@ -80,7 +80,9 @@ def main() -> None:
         soft_rotate_after_s=cfg["asr"]["soft_rotate_after_s"],
         hard_rotate_after_s=cfg["asr"]["hard_rotate_after_s"],
     )
-    resolver = NameResolver(ctx.players)
+    resolver = NameResolver(
+        [n for n in [ctx.home_team, ctx.away_team, *ctx.coaches, *ctx.players] if n]
+    )
     builder = PhraseBuilder(
         preset=preset,
         critical_keywords=set(glossary.get("critical_event_keywords_pt") or []),

@@ -34,9 +34,12 @@ def strip_accents(text: str) -> str:
 
 
 def pt_phonetic_key(text: str) -> str:
-    """Coarse European Portuguese phonetic key for surname matching."""
-    s = strip_accents(text).lower()
+    """Coarse European Portuguese phonetic key for surname and club matching."""
+    s = text.lower().replace("ç", "s")
+    s = strip_accents(s)
     s = re.sub(r"[^a-z\s]", "", s)
+    # Soft c before e/i sounds like /s/ in Portuguese (e.g. Guiraci -> Guirassy, Porúcia -> Borussia)
+    s = re.sub(r"c(?=[ei])", "s", s)
     # Collapse common PT/foreign orthographic confusions in ASR
     replacements = [
         ("lh", "l"),
