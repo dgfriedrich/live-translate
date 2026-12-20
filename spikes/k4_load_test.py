@@ -30,7 +30,7 @@ from engine.match.squads import (
 from engine.names import NameResolver
 from engine.phrases import PhraseBuilder
 from engine.protocols import MatchContext, PresetConfig
-from engine.speak import KokoroMLXSpeaker
+from engine.speak import KokoroMLXSpeaker, Qwen3TTSMLXSpeaker, select_commentary_instruct
 from engine.translate import QwenMLXTranslator
 from spikes.k2_asr_bench import load_mono_16k
 
@@ -46,6 +46,9 @@ def main() -> None:
     parser.add_argument("--delay-ms", type=int, default=None, help="Override ASR streaming delay ms")
     parser.add_argument("--language", default="pt-PT", help="Language hint for streaming ASR")
     parser.add_argument("--translator", default=None, help="Override translator model ID")
+    parser.add_argument("--tts-backend", choices=["kokoro", "qwen3"], default="kokoro")
+    parser.add_argument("--tts-model", default=None, help="Override TTS model ID")
+    parser.add_argument("--tts-voice", default=None, help="Override TTS voice/speaker")
     parser.add_argument("--out-wav", type=Path, default=Path("outputs/k4_english.wav"))
     args = parser.parse_args()
 
@@ -55,12 +58,19 @@ def main() -> None:
     asr_model_id = args.asr_model or cfg["asr"]["model_id"]
     delay_ms = args.delay_ms if args.delay_ms is not None else cfg["asr"]["transcription_delay_ms"]
     translator_id = args.translator or cfg["translator"]["model_id"]
+    tts_voice = args.tts_voice or ("Ryan" if args.tts_backend == "qwen3" else cfg["tts"]["voice"])
+    tts_model_id = args.tts_model or (
+        "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit"
+        if args.tts_backend == "qwen3"
+        else cfg["tts"]["model_id"]
+    )
 
     clip = load_mono_16k(args.audio, target_sr=16000)
     total_s = args.minutes * 60.0
     print(
         f"[K4] Starting {args.minutes:.1f} min load test | preset={preset_name} | "
-        f"ASR={asr_model_id} ({delay_ms}ms) | MT={translator_id} | TTS={cfg['tts']['voice']}"
+        f"ASR={asr_model_id} ({delay_ms}ms) | MT={translator_id} | "
+        f"TTS={args.tts_backend}:{tts_voice}"
     )
 
     ctx = (
@@ -100,31 +110,57 @@ def main() -> None:
         max_output_tokens=cfg["translator"]["max_output_tokens"],
         yield_every_n_tokens=cfg["translator"]["yield_every_n_tokens"],
     )
-    speaker = KokoroMLXSpeaker(
-        model_id=cfg["tts"]["model_id"],
-        voice=cfg["tts"]["voice"],
-        lang_code=cfg["tts"]["lang_code"],
-        trim_silence_db=cfg["tts"]["trim_silence_db"],
-        lexicon=load_lexicon(),
-        executor=executor,
-    )
+    speaker: KokoroMLXSpeaker | Qwen3TTSMLXSpeaker
+    if args.tts_backend == "qwen3":
+        speaker = Qwen3TTSMLXSpeaker(
+            model_id=tts_model_id,
+            speaker=tts_voice,
+            trim_silence_db=cfg["tts"]["trim_silence_db"],
+            executor=executor,
+        )
+    else:
+        speaker = KokoroMLXSpeaker(
+            model_id=tts_model_id,
+            voice=tts_voice,
+            lang_code=cfg["tts"]["lang_code"],
+            trim_silence_db=cfg["tts"]["trim_silence_db"],
+            lexicon=load_lexicon(),
+            executor=executor,
+        )
 
-    # Preload & warm up ALL models (ASR + MT + TTS) before starting real-time clock
-    print("[K4] Preloading ASR, MT, and TTS models onto Apple Silicon unified memory...")
+    # Preload & warm up ALL models (including one dummy Metal forward pass each)
+    # before starting the real-time clock so one-time shader compilation is excluded.
+    print("[K4] Preloading & compiling MLX Metal shaders (ASR + MT + TTS)...")
     asr.warmup()
+    _warmup_audio = np.zeros(16000, dtype=np.float32)
+    asr.feed_and_step(_warmup_audio, silence_duration_s=1.0)
+    asr.close()
+    asr._stream_samples_fed = 0
+    asr.warmup()
+
     translator.load()
     translator.set_match_context(ctx, sys_prompt)
+    from engine.protocols import Phrase as _WarmupPhrase
+
+    translator.translate(
+        _WarmupPhrase(text="Começa o jogo.", t_start=0.0, t_end=0.5, t_ready=0.5),
+        [],
+    )
     speaker.load()
+    speaker.synthesize("Kick off.", speed=1.0)
     executor.reset_metrics()
+    print("[K4] Warmup complete. Starting 1x real-time stream...")
 
     stop_worker = threading.Event()
     queue_lock = threading.Lock()
     history: list[tuple[str, str]] = []
+    transcript_log: list[str] = []
     l_starts: list[float] = []
     l_ends: list[float] = []
     mt_times: list[float] = []
     tts_times: list[float] = []
     output_audio: list[np.ndarray] = []
+    recent_rms_ratio = [1.0]
 
     t_wall_start = time.perf_counter()
 
@@ -143,16 +179,28 @@ def main() -> None:
             history.append((decision.phrase.text, tr.english_gb))
             if len(history) > 3:
                 history.pop(0)
+            instruct = select_commentary_instruct(
+                energy_ratio=recent_rms_ratio[0],
+                text=tr.english_gb,
+                is_critical=decision.phrase.is_critical,
+            )
             chunk = speaker.synthesize(
                 tr.english_gb,
                 speed=decision.speed,
                 t_start=tr.t_start,
                 t_end=tr.t_end,
+                instruct=instruct,
             )
             tts_times.append(chunk.tts_ms)
             play_ready_s = time.perf_counter() - t_wall_start
-            l_starts.append(max(0.0, play_ready_s - tr.t_start))
-            l_ends.append(max(0.0, play_ready_s - tr.t_end))
+            l_start_val = max(0.0, play_ready_s - tr.t_start)
+            l_end_val = max(0.0, play_ready_s - tr.t_end)
+            l_starts.append(l_start_val)
+            l_ends.append(l_end_val)
+            transcript_log.append(
+                f"[{play_ready_s:6.1f}s | L_end={l_end_val:.2f}s | MT={tr.mt_ms:.0f}ms | TTS={chunk.tts_ms:.0f}ms] "
+                f"PT: {decision.phrase.text}  =>  EN: {tr.english_gb}"
+            )
             if len(chunk.audio):
                 output_audio.append(chunk.audio)
 
@@ -164,6 +212,7 @@ def main() -> None:
     stream_s = 0.0
     max_asr_behind_s = 0.0
     clip_pos = 0
+    rms_ema = 0.03
 
     try:
         while stream_s < total_s:
@@ -184,6 +233,9 @@ def main() -> None:
                 time.sleep(sleep_s)
 
             gated = gate.process(frame)
+            if gated.is_speech and gated.rms > 1e-4:
+                rms_ema = 0.96 * rms_ema + 0.04 * gated.rms
+                recent_rms_ratio[0] = 0.7 * recent_rms_ratio[0] + 0.3 * (gated.rms / max(1e-4, rms_ema))
             tokens = asr.feed_and_step(gated.samples, silence_duration_s=gated.silence_duration_s)
             stream_s += frame_s
             wall_s = time.perf_counter() - t_wall_start
@@ -243,6 +295,11 @@ def main() -> None:
         args.out_wav.parent.mkdir(parents=True, exist_ok=True)
         sf.write(str(args.out_wav), np.concatenate(output_audio), speaker.sample_rate)
         print(f"Saved English WAV : {args.out_wav}")
+    if transcript_log:
+        log_path = args.out_wav.with_suffix(".txt")
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("\n".join(transcript_log) + "\n", encoding="utf-8")
+        print(f"Saved Transcript  : {log_path}")
 
     passed = max_asr_behind_s <= 0.50 and busy <= 0.70
     print(f"VERDICT           : {'PASS' if passed else 'FAIL (try Qwen3-1.7B-4bit or balanced preset)'}")

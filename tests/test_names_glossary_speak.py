@@ -17,11 +17,12 @@ from engine.match.squads import (
 )
 from engine.names import NameResolver
 from engine.protocols import Phrase
-from engine.speak import apply_pronunciation_lexicon, trim_silence
+from engine.speak import apply_pronunciation_lexicon, select_commentary_instruct, trim_silence
 from engine.translate import (
     build_translation_messages,
     clean_translation_output,
     guard_invented_events,
+    is_repetitive_translation,
     slice_cached_suffix_tokens,
 )
 
@@ -130,9 +131,11 @@ def test_translation_messages_prefix_slicing_and_clean_output() -> None:
         history=[("Este é Orbán.", "This is Orbán.")],
         concise=True,
     )
-    assert [m["role"] for m in msgs] == ["system", "user", "assistant", "user"]
-    assert msgs[-1]["content"].endswith("Oferece a bola a Nico Schlotterbeck.")
-    assert "[Concise" in msgs[-1]["content"]
+    assert [m["role"] for m in msgs] == ["system", "user"]
+    assert "DO NOT repeat" in msgs[-1]["content"]
+    assert "This is Orbán." in msgs[-1]["content"]
+    assert "Oferece a bola a Nico Schlotterbeck." in msgs[-1]["content"]
+    assert "max 8 words" in msgs[-1]["content"]
 
     assert slice_cached_suffix_tokens([1, 2, 3, 4, 5], [1, 2, 3]) == [4, 5]
     assert slice_cached_suffix_tokens([1, 9, 3, 4, 5], [1, 2, 3]) is None
@@ -152,5 +155,29 @@ def test_translation_messages_prefix_slicing_and_clean_output() -> None:
     )
     assert guard_invented_events("Não passa por Rão.", "No penalty.") == ("", True)
     assert guard_invented_events("Não há penálti.", "No penalty.") == ("No penalty.", False)
+
+    # Anti-repetition detector catches copied English on new Portuguese input
+    hist = [("Ele mérito extraordinário", "He's got the quality to take this team forward.")]
+    assert (
+        is_repetitive_translation(
+            "consegue circular de um corredor ao outro",
+            "He's got the quality to take this team forward.",
+            hist,
+        )
+        is True
+    )
+    assert (
+        is_repetitive_translation(
+            "consegue circular de um corredor ao outro",
+            "They switch play cleanly from wing to wing.",
+            hist,
+        )
+        is False
+    )
+
+    assert "Thrilled" in select_commentary_instruct(energy_ratio=1.9, text="What a shot!")
+    assert "urgent" in select_commentary_instruct(energy_ratio=1.4, text="Moving up the wing.")
+    assert "Lively" in select_commentary_instruct(energy_ratio=1.0, text="Short pass in midfield.")
+
 
 

@@ -29,23 +29,60 @@ def build_translation_messages(
     *,
     concise: bool = False,
 ) -> list[dict[str, str]]:
-    """Build multi-turn chat messages so instruct models translate cleanly as a continuation."""
-    messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
-    for pt, en in history[-3:]:
-        if pt.strip() and en.strip():
-            messages.append({"role": "user", "content": pt.strip()})
-            messages.append({"role": "assistant", "content": en.strip()})
-
-    user_parts: list[str] = []
+    """Build single-turn chat messages with read-only context (prevents 4B assistant-echo loops)."""
+    lines: list[str] = []
+    if history:
+        recent_en = " / ".join(en.strip() for _, en in history[-2:] if en.strip())
+        if recent_en:
+            lines.append(f"Context already spoken (DO NOT repeat these words): {recent_en}")
     if phrase.uncertain_tokens:
-        user_parts.append(
-            f"[Uncertain name: {', '.join(phrase.uncertain_tokens)} — do not guess a player]"
+        lines.append(
+            f"Uncertain name(s): {', '.join(phrase.uncertain_tokens)} — do not guess a player."
         )
-    if concise:
-        user_parts.append("[Concise, max 8 words]")
-    user_parts.append(phrase.text.strip())
-    messages.append({"role": "user", "content": " ".join(user_parts)})
-    return messages
+    length_hint = "Keep it ultra-short (max 8 words). " if concise else ""
+    lines.append(
+        f"Translate ONLY the new Portuguese line below directly into lively British football commentary. "
+        f"{length_hint}Translate only what is said; never invent or repeat earlier lines."
+    )
+    lines.append(f"Portuguese: {phrase.text.strip()}")
+    return [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": "\n".join(lines)},
+    ]
+
+
+def _word_set(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-zA-ZÀ-ÿ0-9]+", text.lower()) if len(w) >= 3}
+
+
+def is_repetitive_translation(
+    source_pt: str,
+    english_gb: str,
+    history: list[tuple[str, str]],
+    *,
+    en_overlap_threshold: float = 0.65,
+    pt_overlap_threshold: float = 0.55,
+) -> bool:
+    """Detect when the model echoed a recent English line despite a different Portuguese input."""
+    en_words = _word_set(english_gb)
+    if len(en_words) < 3 or not history:
+        return False
+    pt_words = _word_set(source_pt)
+    for prev_pt, prev_en in history[-2:]:
+        prev_en_words = _word_set(prev_en)
+        if not prev_en_words:
+            continue
+        en_overlap = len(en_words & prev_en_words) / min(len(en_words), len(prev_en_words))
+        if en_overlap >= en_overlap_threshold:
+            prev_pt_words = _word_set(prev_pt)
+            pt_overlap = (
+                len(pt_words & prev_pt_words) / min(len(pt_words), len(prev_pt_words))
+                if pt_words and prev_pt_words
+                else 0.0
+            )
+            if pt_overlap < pt_overlap_threshold:
+                return True
+    return False
 
 
 def slice_cached_suffix_tokens(
@@ -194,25 +231,27 @@ class QwenMLXTranslator:
             self._prefix_tokens = []
             self._can_trim_cache = False
 
-    def translate(
+    def _decode_once(
         self,
         phrase: Phrase,
         history: list[tuple[str, str]],
         *,
-        concise: bool = False,
-    ) -> TranslationResult:
-        self.load()
-        t0 = time.perf_counter()
-
+        concise: bool,
+    ) -> tuple[str, bool]:
         from mlx_lm.generate import stream_generate  # type: ignore[import-not-found]
         from mlx_lm.models.cache import trim_prompt_cache  # type: ignore[import-not-found]
 
         try:
-            from mlx_lm.sample_utils import make_sampler  # type: ignore[import-not-found]
+            from mlx_lm.sample_utils import (  # type: ignore[import-not-found]
+                make_logits_processors,
+                make_sampler,
+            )
 
             sampler = make_sampler(temp=0.0)
+            logits_processors = make_logits_processors(repetition_penalty=1.15)
         except ImportError:
             sampler = None
+            logits_processors = None
 
         messages = build_translation_messages(
             self._system_prompt, phrase, history, concise=concise
@@ -236,6 +275,8 @@ class QwenMLXTranslator:
         }
         if sampler is not None:
             gen_kwargs["sampler"] = sampler
+        if logits_processors is not None:
+            gen_kwargs["logits_processors"] = logits_processors
 
         pieces: list[str] = []
         gen = stream_generate(self._model, self._tokenizer, **gen_kwargs)
@@ -269,10 +310,29 @@ class QwenMLXTranslator:
 
             self._run_gpu(_trim)
 
-        mt_ms = (time.perf_counter() - t0) * 1000.0
         english, skipped = clean_translation_output("".join(pieces))
         if not skipped:
             english, skipped = guard_invented_events(phrase.text, english)
+        return english, skipped
+
+    def translate(
+        self,
+        phrase: Phrase,
+        history: list[tuple[str, str]],
+        *,
+        concise: bool = False,
+    ) -> TranslationResult:
+        self.load()
+        t0 = time.perf_counter()
+
+        english, skipped = self._decode_once(phrase, history, concise=concise)
+        if not skipped and history and is_repetitive_translation(phrase.text, english, history):
+            # Retry once with empty history so the model cannot echo the previous English line
+            english, skipped = self._decode_once(phrase, [], concise=concise)
+            if not skipped and is_repetitive_translation(phrase.text, english, history):
+                english, skipped = "", True
+
+        mt_ms = (time.perf_counter() - t0) * 1000.0
         return TranslationResult(
             source_pt=phrase.text,
             english_gb=english,

@@ -80,6 +80,20 @@ def trim_silence(
     return arr[start:end]
 
 
+def select_commentary_instruct(
+    *,
+    energy_ratio: float = 1.0,
+    text: str = "",
+    is_critical: bool = False,
+) -> str:
+    """Map original Portuguese broadcast vocal energy + match event into TTS delivery style."""
+    if is_critical or energy_ratio >= 1.75 or "!" in text:
+        return "Thrilled, high-energy football commentator raising his voice in excitement!"
+    if energy_ratio >= 1.30:
+        return "Excited, urgent, fast-paced live football commentator as an attack builds."
+    return "Lively, engaging, energetic live football commentator calling the match."
+
+
 class KokoroMLXSpeaker:
     """Kokoro-82M British English speaker running on Apple Silicon MLX."""
 
@@ -126,7 +140,9 @@ class KokoroMLXSpeaker:
         speed: float = 1.0,
         t_start: float = 0.0,
         t_end: float = 0.0,
+        instruct: str | None = None,
     ) -> SpeechChunk:
+        del instruct  # Kokoro does not support natural-language emotion instructions
         self.load()
         t0 = time.perf_counter()
         phonetic_text = apply_pronunciation_lexicon(text, self.lexicon)
@@ -153,6 +169,93 @@ class KokoroMLXSpeaker:
             sample_rate=self.sample_rate,
             english_gb=text,
             speed=speed,
+            t_start=t_start,
+            t_end=t_end,
+            tts_ms=round(tts_ms, 1),
+        )
+
+
+class Qwen3TTSMLXSpeaker:
+    """Expressive Qwen3-TTS CustomVoice speaker with live emotion/energy control on MLX."""
+
+    def __init__(
+        self,
+        model_id: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit",
+        *,
+        speaker: str = "Ryan",
+        language: str = "English",
+        sample_rate: int = 24000,
+        trim_silence_db: float = -42.0,
+        executor: MLXExecutor | None = None,
+    ) -> None:
+        self.model_id = model_id
+        self.speaker = speaker
+        self.language = language
+        self.sample_rate = sample_rate
+        self.trim_silence_db = trim_silence_db
+        self.executor = executor
+        self._model: Any = None
+
+    def _run_gpu(self, fn):
+        if self.executor is not None:
+            return self.executor.run_sync(Priority.TTS, fn)
+        return fn()
+
+    def load(self) -> None:
+        if self._model is not None:
+            return
+        from mlx_audio.tts.utils import load_model  # type: ignore[import-not-found]
+
+        self._model = self._run_gpu(lambda: load_model(self.model_id))
+        sr = getattr(self._model, "sample_rate", None)
+        if isinstance(sr, int) and sr > 0:
+            self.sample_rate = sr
+
+    def synthesize(
+        self,
+        text: str,
+        *,
+        speed: float = 1.0,
+        t_start: float = 0.0,
+        t_end: float = 0.0,
+        instruct: str | None = None,
+    ) -> SpeechChunk:
+        del speed  # Qwen3-TTS pacing is controlled via natural-language instruct
+        self.load()
+        t0 = time.perf_counter()
+        style = instruct or select_commentary_instruct(text=text)
+
+        def _gen() -> np.ndarray:
+            chunks: list[np.ndarray] = []
+            gen_fn = getattr(self._model, "generate_custom_voice", None)
+            if gen_fn is not None:
+                results = gen_fn(
+                    text=text,
+                    speaker=self.speaker,
+                    language=self.language,
+                    instruct=style,
+                )
+            else:
+                results = self._model.generate(
+                    text=text,
+                    voice=self.speaker,
+                    instruct=style,
+                )
+            for res in results:
+                audio = getattr(res, "audio", res)
+                chunks.append(np.asarray(audio, dtype=np.float32).reshape(-1))
+            if not chunks:
+                return np.zeros(0, dtype=np.float32)
+            return np.concatenate(chunks)
+
+        raw_audio = self._run_gpu(_gen)
+        trimmed = trim_silence(raw_audio, sample_rate=self.sample_rate, threshold_db=self.trim_silence_db)
+        tts_ms = (time.perf_counter() - t0) * 1000.0
+        return SpeechChunk(
+            audio=trimmed,
+            sample_rate=self.sample_rate,
+            english_gb=text,
+            speed=1.0,
             t_start=t_start,
             t_end=t_end,
             tts_ms=round(tts_ms, 1),
