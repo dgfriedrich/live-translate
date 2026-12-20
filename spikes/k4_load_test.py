@@ -104,8 +104,9 @@ def main() -> None:
         executor=executor,
     )
 
-    # Preload & warm up models before starting real-time clock
-    print("[K4] Preloading models onto Apple Silicon unified memory...")
+    # Preload & warm up ALL models (ASR + MT + TTS) before starting real-time clock
+    print("[K4] Preloading ASR, MT, and TTS models onto Apple Silicon unified memory...")
+    asr.warmup()
     translator.load()
     translator.set_match_context(ctx, sys_prompt)
     speaker.load()
@@ -215,6 +216,7 @@ def main() -> None:
         stop_worker.set()
         worker.join(timeout=30.0)
         busy = executor.busy_ratio
+        breakdown = executor.busy_breakdown()
         executor.shutdown()
 
     report = summarize_latencies(l_starts, l_ends, mt_times, tts_times)
@@ -224,7 +226,11 @@ def main() -> None:
     print(f"L_end   p50 / p95 : {report.l_end_p50_s:.2f}s / {report.l_end_p95_s:.2f}s")
     print(f"MT p50 / TTS p50  : {report.mt_p50_ms:.1f}ms / {report.tts_p50_ms:.1f}ms")
     print(f"Max ASR lag       : {max_asr_behind_s:.3f}s  (gate: <= 0.500s)")
-    print(f"GPU busy share    : {busy * 100:.1f}%  (gate: <= 70.0%)")
+    print(
+        f"GPU busy share    : {busy * 100:.1f}%  "
+        f"(ASR={breakdown['ASR'] * 100:.1f}%, MT={breakdown['TRANSLATE'] * 100:.1f}%, "
+        f"TTS={breakdown['TTS'] * 100:.1f}%)  (gate: <= 70.0%)"
+    )
     print(f"ASR rotations     : {asr.stats}")
     print(f"Backlog stats     : dropped={backlog.total_dropped}, merged={backlog.total_merged}")
 
