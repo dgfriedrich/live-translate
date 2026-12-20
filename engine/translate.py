@@ -73,12 +73,31 @@ def clean_translation_output(raw: str) -> tuple[str, bool]:
     return first_line, False
 
 
+_INVENTED_EVENT_CHECKS: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
+    (re.compile(r"\bgoal!", flags=re.IGNORECASE), ("golo", "autogolo")),
+    (re.compile(r"\bpenalt(?:y|ies)\b", flags=re.IGNORECASE), ("penálti", "penalti", "grande penalidade")),
+    (re.compile(r"\bred card\b|\bsent off\b", flags=re.IGNORECASE), ("vermelho", "expuls")),
+    (re.compile(r"\boffside\b", flags=re.IGNORECASE), ("fora de jogo", "impedimento")),
+)
+
+
+def guard_invented_events(source_pt: str, english_gb: str) -> tuple[str, bool]:
+    """Reject English output if it invents a major match event absent from the Portuguese source."""
+    if not english_gb:
+        return "", True
+    pt_low = source_pt.lower()
+    for en_pattern, pt_triggers in _INVENTED_EVENT_CHECKS:
+        if en_pattern.search(english_gb) and not any(t in pt_low for t in pt_triggers):
+            return "", True
+    return english_gb, False
+
+
 class QwenMLXTranslator:
     """MLX-LM translator with exact-token KV prefix cache reuse and cooperative GPU yielding."""
 
     def __init__(
         self,
-        model_id: str = "mlx-community/Qwen3-1.7B-4bit",
+        model_id: str = "mlx-community/Qwen3-4B-4bit",
         *,
         executor: MLXExecutor | None = None,
         max_output_tokens: int = 32,
@@ -252,6 +271,8 @@ class QwenMLXTranslator:
 
         mt_ms = (time.perf_counter() - t0) * 1000.0
         english, skipped = clean_translation_output("".join(pieces))
+        if not skipped:
+            english, skipped = guard_invented_events(phrase.text, english)
         return TranslationResult(
             source_pt=phrase.text,
             english_gb=english,

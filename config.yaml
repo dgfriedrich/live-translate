@@ -47,12 +47,11 @@ presets:
     pause_flush_s: 0.30
 
 translator:
-  # Base M5 (153.6 GB/s) candidates: benchmark Qwen3-1.7B-4bit vs Qwen3-4B-4bit in K3/K4
-  model_id: "mlx-community/Qwen3-1.7B-4bit"
+  # Selected by Phase 0 K3 on Apple M5: 0 invented events, MT p50=197.6ms / p95=237.1ms
+  model_id: "mlx-community/Qwen3-4B-4bit"
   alt_model_ids:
-    - "mlx-community/Qwen3-4B-4bit"
     - "mlx-community/translategemma-4b-it-4bit"
-  max_output_tokens: 28
+  max_output_tokens: 32
   context_pairs: 3
   yield_every_n_tokens: 4
 
