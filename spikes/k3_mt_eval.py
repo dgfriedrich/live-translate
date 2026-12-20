@@ -105,6 +105,9 @@ def main() -> None:
                 f"  preset={preset_name:8s} | phrases={len(phrases):3d} | "
                 f"MT p50={p50:5.1f}ms | p95={p95:5.1f}ms | skipped={skipped}"
             )
+            for sample in blind_entries[-min(3, len(phrases)) :]:
+                print(f"    PT: {sample['pt']}")
+                print(f"    EN: {sample['en']}")
 
     rng = random.Random(args.seed)
     rng.shuffle(blind_entries)

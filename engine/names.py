@@ -147,6 +147,10 @@ class NameResolver:
                 core_norm = strip_accents(core).lower()
                 if span == 1 and (len(core_norm) < 4 or core_norm in PT_STOPWORDS):
                     continue
+                if span == 2:
+                    first_word = strip_accents(re.sub(r"[^\w]", "", tokens[i])).lower()
+                    if first_word in PT_STOPWORDS:
+                        continue
 
                 best_form = ""
                 best_score = 0.0
