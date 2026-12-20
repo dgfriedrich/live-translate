@@ -36,6 +36,11 @@ class MLXExecutor:
         self._counter = itertools.count()
         self._stop_event = threading.Event()
         self._busy_time_s = 0.0
+        self._busy_by_priority: dict[Priority, float] = {
+            Priority.ASR: 0.0,
+            Priority.TTS: 0.0,
+            Priority.TRANSLATE: 0.0,
+        }
         self._started_at = time.perf_counter()
         self._lock = threading.Lock()
         self._thread = threading.Thread(target=self._run, name=name, daemon=True)
@@ -56,9 +61,19 @@ class MLXExecutor:
             elapsed = max(1e-6, time.perf_counter() - self._started_at)
             return min(1.0, self._busy_time_s / elapsed)
 
+    def busy_breakdown(self) -> dict[str, float]:
+        with self._lock:
+            elapsed = max(1e-6, time.perf_counter() - self._started_at)
+            return {
+                p.name: min(1.0, secs / elapsed)
+                for p, secs in self._busy_by_priority.items()
+            }
+
     def reset_metrics(self) -> None:
         with self._lock:
             self._busy_time_s = 0.0
+            for p in self._busy_by_priority:
+                self._busy_by_priority[p] = 0.0
             self._started_at = time.perf_counter()
 
     def shutdown(self, wait: bool = True) -> None:
@@ -69,7 +84,7 @@ class MLXExecutor:
 
     def _run(self) -> None:
         while not self._stop_event.is_set():
-            _, _, fn, fut = self._pq.get()
+            prio_val, _, fn, fut = self._pq.get()
             if fn is None or fut is None:
                 break
             if fut.set_running_or_notify_cancel():
@@ -83,3 +98,5 @@ class MLXExecutor:
                     dt = time.perf_counter() - t0
                     with self._lock:
                         self._busy_time_s += dt
+                        if prio_val in (int(Priority.ASR), int(Priority.TTS), int(Priority.TRANSLATE)):
+                            self._busy_by_priority[Priority(prio_val)] += dt

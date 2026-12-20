@@ -64,6 +64,7 @@ class RotatingStreamingASR:
         rotate_gap_s: float = 1.0,
         rotate_overlap_s: float = 2.0,
         token_duration_s: float = VOXTRAL_TOKEN_DURATION_S,
+        step_interval_s: float = 0.160,
     ) -> None:
         self.backend = backend
         self.executor = executor
@@ -76,11 +77,13 @@ class RotatingStreamingASR:
         self.rotate_gap_s = rotate_gap_s
         self.rotate_overlap_s = rotate_overlap_s
         self.token_duration_s = token_duration_s
+        self._step_interval_samples = max(1, round(step_interval_s * sample_rate))
 
         self.stats = RotationStats()
         self._session: StreamingASRSession | None = None
         self._stream_samples_fed = 0
         self._session_samples_fed = 0
+        self._samples_since_step = 0
         self._session_origin_s = 0.0
         self._session_tokens_emitted = 0
 
@@ -93,6 +96,11 @@ class RotatingStreamingASR:
         self._word_buf: str = ""
         self._word_t_start: float = 0.0
         self._word_t_end: float = 0.0
+
+    def warmup(self) -> None:
+        """Preload model weights and open the initial streaming session before live timing."""
+        if self._session is None:
+            self._open_session(origin_s=0.0)
 
     def _run_gpu(self, fn):
         if self.executor is not None:
@@ -108,6 +116,7 @@ class RotatingStreamingASR:
         )
         self._session = session
         self._session_samples_fed = 0
+        self._samples_since_step = 0
         self._session_origin_s = origin_s
         self._session_tokens_emitted = 0
         self._word_buf = ""
@@ -169,16 +178,17 @@ class RotatingStreamingASR:
         return tokens
 
     def _wrap_deltas(self, deltas: list[str]) -> list[TranscriptToken]:
-        """Assemble BPE subword deltas (preserving leading whitespace boundaries) into whole words."""
+        """Assemble BPE subword deltas into whole words timestamped from audio stream clock."""
         emitted: list[TranscriptToken] = []
-        for raw in deltas:
+        audio_clock_s = self._stream_samples_fed / self.sample_rate
+        base_t_end = max(0.0, audio_clock_s - self.delay_s)
+        n_deltas = max(1, len(deltas))
+
+        for delta_idx, raw in enumerate(deltas):
             self._session_tokens_emitted += 1
-            t_end = max(
-                0.0,
-                self._session_origin_s
-                + self._session_tokens_emitted * self.token_duration_s
-                - self.delay_s,
-            )
+            # Spread multiple deltas returned in one step evenly across the step window
+            offset = (n_deltas - 1 - delta_idx) * self.token_duration_s
+            t_end = max(0.0, base_t_end - offset)
             t_start = max(0.0, t_end - self.token_duration_s)
             if not raw:
                 continue
@@ -236,7 +246,7 @@ class RotatingStreamingASR:
         samples: np.ndarray,
         *,
         silence_duration_s: float = 0.0,
-        max_decode_tokens: int = 4,
+        max_decode_tokens: int = 8,
     ) -> list[TranscriptToken]:
         """Feed continuous 16 kHz mono float32 PCM (zero-filled on silence) and decode tokens."""
         arr = np.asarray(samples, dtype=np.float32).reshape(-1)
@@ -260,12 +270,15 @@ class RotatingStreamingASR:
         self._session.feed(arr)
         self._stream_samples_fed += len(arr)
         self._session_samples_fed += len(arr)
+        self._samples_since_step += len(arr)
         self._append_ring(arr)
 
-        deltas = self._run_gpu(lambda: self._session.step(max_decode_tokens=max_decode_tokens))  # type: ignore[union-attr]
-        out.extend(self._wrap_deltas(deltas))
-        if silence_duration_s >= 0.25:
-            out.extend(self._flush_word_buf())
+        if self._samples_since_step >= self._step_interval_samples or silence_duration_s >= 0.25:
+            self._samples_since_step = 0
+            deltas = self._run_gpu(lambda: self._session.step(max_decode_tokens=max_decode_tokens))  # type: ignore[union-attr]
+            out.extend(self._wrap_deltas(deltas))
+            if silence_duration_s >= 0.25:
+                out.extend(self._flush_word_buf())
         return out
 
     def close(self) -> list[TranscriptToken]:
