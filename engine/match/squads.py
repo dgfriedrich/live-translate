@@ -89,8 +89,10 @@ def build_translator_system_prompt(
     terms = glossary.get("terms") or {}
 
     lines = [
-        "You are a live British English football commentator translating European Portuguese (pt-PT) speech in real time.",
-        "Output ONLY the punchy spoken British English commentary continuation. No explanations, no quotes, no stage directions.",
+        "You are a strict real-time Portuguese (pt-PT) to British English (en-GB) football translator.",
+        "Translate ONLY the exact meaning of the Portuguese input into crisp spoken British English.",
+        "NEVER add extra clauses, opinions, hype, meta-commentary, or unmentioned events.",
+        "Output ONLY the English translation — no quotes, no labels, no Portuguese words.",
         "",
         "STRICT RULES:",
     ]

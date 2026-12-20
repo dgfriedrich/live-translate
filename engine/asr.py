@@ -210,7 +210,11 @@ class RotatingStreamingASR:
                     self._word_t_start = t_start
                     self._word_t_end = t_end
 
-            if ends_ws:
+            if ends_ws or (
+                len(self._word_buf) >= 2
+                and self._word_buf[-1] in ".!?"
+                and not self._word_buf[-2].isdigit()
+            ):
                 emitted.extend(self._flush_word_buf())
 
         return emitted

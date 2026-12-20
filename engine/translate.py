@@ -39,10 +39,10 @@ def build_translation_messages(
         lines.append(
             f"Uncertain name(s): {', '.join(phrase.uncertain_tokens)} — do not guess a player."
         )
-    length_hint = "Keep it ultra-short (max 8 words). " if concise else ""
+    length_hint = "Keep it concise (max 8 words). " if concise else ""
     lines.append(
-        f"Translate ONLY the new Portuguese line below directly into lively British football commentary. "
-        f"{length_hint}Translate only what is said; never invent or repeat earlier lines."
+        f"Translate ONLY the Portuguese text below into natural British English. "
+        f"{length_hint}Do NOT explain, do NOT repeat Portuguese words, and do NOT add any extra words or events not present in the Portuguese."
     )
     lines.append(f"Portuguese: {phrase.text.strip()}")
     return [

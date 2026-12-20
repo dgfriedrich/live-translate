@@ -35,6 +35,7 @@ dev = [
 ]
 
 [project.scripts]
+live-serve = "engine.server:main"
 k1-server = "spikes.k1_recorder_server:main"
 k2-asr = "spikes.k2_asr_bench:main"
 k3-mt = "spikes.k3_mt_eval:main"
