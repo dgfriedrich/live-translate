@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Live Football Translator (PT → EN)",
+  "version": "0.2.0",
+  "description": "Low-latency on-device European Portuguese to British English live football commentary translator with smart stadium ducking.",
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8765/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Live Football Translator (PT → EN)"
+  }
+}

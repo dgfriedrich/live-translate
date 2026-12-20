@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Live Football Translator</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div>
+        <h1>Live Football Translator</h1>
+        <p class="subtitle">PT-PT → EN-GB · On-Device MLX</p>
+      </div>
+      <span id="statusPill" class="pill pill-idle">IDLE</span>
+    </header>
+
+    <section class="actions">
+      <button id="toggleBtn" class="btn btn-primary">Start Translation</button>
+      <button id="muteOrigBtn" class="btn btn-secondary" title="Quickly mute or unmute original DAZN audio">
+        Mute Orig
+      </button>
+    </section>
+
+    <div id="errorBanner" class="error-banner hidden"></div>
+
+    <section class="telemetry">
+      <div class="stat">
+        <span class="stat-label">Latency</span>
+        <span id="statLatency" class="stat-value">—</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">GPU</span>
+        <span id="statGpu" class="stat-value">—</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Dropped</span>
+        <span id="statDropped" class="stat-value">0</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Input</span>
+        <span id="statRms" class="stat-value">—</span>
+      </div>
+    </section>
+
+    <section id="captionBox" class="caption-box hidden">
+      <div id="captionEn" class="caption-en">Waiting for commentary…</div>
+      <div id="captionPt" class="caption-pt"></div>
+    </section>
+
+    <section class="card">
+      <div class="slider-row">
+        <label for="origVol">Original / Stadium</label>
+        <span id="origVolLabel" class="val">75%</span>
+      </div>
+      <input id="origVol" type="range" min="0" max="100" value="75" />
+
+      <div class="slider-row">
+        <label for="enVol">English Commentary</label>
+        <span id="enVolLabel" class="val">100%</span>
+      </div>
+      <input id="enVol" type="range" min="0" max="150" value="100" />
+
+      <div class="slider-row">
+        <label for="duckDepth">Duck Original To</label>
+        <span id="duckDepthLabel" class="val">20%</span>
+      </div>
+      <input id="duckDepth" type="range" min="0" max="50" value="20" />
+
+      <label class="checkbox-row">
+        <input id="centerReduce" type="checkbox" checked />
+        <span>Preserve stereo crowd (duck center commentator deeper)</span>
+      </label>
+    </section>
+
+    <section class="card grid-2">
+      <div>
+        <label class="field-label" for="presetSelect">Latency Preset</label>
+        <select id="presetSelect">
+          <option value="ultra">Ultra (~2.5s)</option>
+          <option value="fast" selected>Fast (~3.5s)</option>
+          <option value="balanced">Balanced (~4.5s)</option>
+        </select>
+      </div>
+      <div>
+        <label class="field-label" for="voiceSelect">British Voice</label>
+        <select id="voiceSelect">
+          <option value="bm_george" selected>George (UK M)</option>
+          <option value="bm_fable">Fable (UK M)</option>
+          <option value="bf_emma">Emma (UK F)</option>
+          <option value="bm_lewis">Lewis (UK M)</option>
+        </select>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="token-header">
+        <label class="field-label" for="tokenInput">Local Engine Auth Token</label>
+        <span id="healthBadge" class="health health-off">Checking…</span>
+      </div>
+      <input
+        id="tokenInput"
+        type="password"
+        placeholder="Paste token printed by uv run live-serve"
+        autocomplete="off"
+      />
+      <label class="checkbox-row compact">
+        <input id="showCaptions" type="checkbox" />
+        <span>Show last translated line (debug)</span>
+      </label>
+    </section>
+
+    <details class="card squads-details">
+      <summary>Match Squads (improves player names)</summary>
+      <div class="squads-body">
+        <div class="espn-row">
+          <select id="leagueSelect">
+            <option value="por.1">Liga Portugal</option>
+            <option value="uefa.champions">Champions League</option>
+            <option value="ger.1">Bundesliga</option>
+            <option value="eng.1">Premier League</option>
+            <option value="esp.1">La Liga</option>
+            <option value="ita.1">Serie A</option>
+          </select>
+          <button id="fetchMatchesBtn" class="btn btn-small" type="button">Load Matches</button>
+        </div>
+        <div id="matchPickerRow" class="espn-row hidden">
+          <select id="matchSelect"></select>
+          <button id="loadLineupBtn" class="btn btn-small" type="button">Apply</button>
+        </div>
+
+        <label class="field-label" for="squadText">Or paste match &amp; player names:</label>
+        <textarea
+          id="squadText"
+          rows="4"
+          placeholder="RB Leipzig vs Borussia Dortmund&#10;Guirassy, Orbán, Henrichs, Schlotterbeck, Raum"
+        ></textarea>
+        <div class="squad-footer">
+          <span id="squadStatus" class="muted">No squad loaded</span>
+          <button id="applySquadBtn" class="btn btn-small" type="button">Apply Squad</button>
+        </div>
+      </div>
+    </details>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

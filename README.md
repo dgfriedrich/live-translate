@@ -2,8 +2,37 @@
 
 On-device, low-latency live football commentary translation from **European Portuguese** to **British English**, engineered for **Apple Silicon (Apple M5, 32 GB unified memory, macOS 27 Golden Gate)** and **Brave** (`dazn.com/en-PT/`).
 
-> **Current Stage: Phase 0 — Kill Tests**
-> Before building the full UI and match-long mixer, run the five short Phase 0 checks (`K0`–`K4`) on your Mac to verify DAZN audio capture, European Portuguese ASR accuracy, translation coherence vs. latency on base M5 memory bandwidth (153.6 GB/s), and sustained concurrent GPU load.
+> **Verified on Apple M5 (32 GB, 153.6 GB/s):**
+> `Nemotron 3.5 0.6B 8-bit` (560 ms streaming ASR, 8.6% GPU) + `Qwen3-4B-4bit` (0 invented events, 11.9% GPU) + `Kokoro-82M` (`en-GB`, 4.8% GPU) = **25.3% total GPU**, `0.18 s` max ASR lag, `~1.5 s` end-of-phrase latency (`~3.7 s` start-of-phrase).
+
+---
+
+## Live Match Quickstart (Brave + DAZN Portugal)
+
+### 1. Start the local MLX translation server
+```bash
+git pull
+uv sync
+uv run live-serve
+```
+Wait ~10–15 seconds for Metal shaders to warm up, then copy the **Auth Token** printed in the terminal.
+
+### 2. Load the Brave Extension (`extension/`)
+If your Brave browser runs in a **non-admin macOS user account** while Terminal runs as an admin account, copy the extension to `/Users/Shared/` first:
+```bash
+rm -rf /Users/Shared/live_translate_ext
+cp -R extension /Users/Shared/live_translate_ext
+chmod -R a+rX /Users/Shared/live_translate_ext
+```
+Then in **Brave**:
+1. Open `brave://extensions` and enable **Developer mode**.
+2. Click **Load unpacked** → press `⌘ + Shift + G` → enter `/Users/Shared/live_translate_ext` (or your repo's `extension/` folder if using one macOS account).
+3. Pin **Live Football Translator (PT → EN)** to the toolbar.
+
+### 3. Watch live on `dazn.com/en-PT/`
+1. Open your match on `dazn.com/en-PT/` and start playback.
+2. Click the extension icon, paste the **Auth Token**, optionally load the match squad under **Match Squads**, and click **Start Translation**.
+3. Tune **Original / Stadium**, **English Commentary**, **Duck Original To**, **Latency Preset** (`ultra` / `fast` / `balanced`), and **British Voice** (`George`, `Fable`, `Emma`, `Lewis`) live mid-match without restarting.
 
 ---
 

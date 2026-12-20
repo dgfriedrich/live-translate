@@ -14,18 +14,19 @@ audio:
   vad_silence_hangover_ms: 300
 
 asr:
-  backend: "voxtral_mlx"
-  model_id: "mlx-community/Voxtral-Mini-4B-Realtime-2602-4bit"
-  transcription_delay_ms: 480
-  # mlx-audio defaults to max_tokens=4096 (~5m28s at 80ms/tok).
-  # Raise cap AND rotate sessions cleanly before hitting it.
+  backend: "nemotron_mlx"
+  # Selected by Phase 0 K4 on Apple M5 (8.6% GPU, 0.177s max lag vs Voxtral 4B at 78.2% GPU)
+  model_id: "mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit"
+  language: "pt-PT"
+  transcription_delay_ms: 560
+  # Keep explicit max_tokens + session rotation for 120-min match endurance
   max_tokens: 16384
   soft_rotate_after_s: 240.0   # rotate on >=1.0s silence gap after 4 min
   hard_rotate_after_s: 480.0   # force rotation at 8 min with 2s audio overlap
   rotate_gap_s: 1.0
   rotate_overlap_s: 2.0
-  # Optional K2 fallback baseline (European Portuguese fine-tuned Whisper large-v3)
-  whisper_fallback_model_id: "amalia-llm/CAMOES-whisper-asr"
+  # Higher-accuracy fallback for M5 Pro / higher-bandwidth Macs
+  voxtral_model_id: "mlx-community/Voxtral-Mini-4B-Realtime-2602-4bit"
 
 # Three latency presets (chosen via Phase 0 K3 blind listening test)
 preset: "fast"
