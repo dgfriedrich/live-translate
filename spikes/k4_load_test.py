@@ -184,23 +184,32 @@ def main() -> None:
             max_asr_behind_s = max(max_asr_behind_s, wall_s - stream_s)
 
             for tok in tokens:
-                res = resolver.resolve(tok.text)
-                tok.text = res.text
                 for ph in builder.push(tok, now_s=wall_s):
+                    res = resolver.resolve(ph.text)
+                    ph.text = res.text
                     ph.uncertain_tokens.extend(res.uncertain)
                     with queue_lock:
                         backlog.enqueue(ph)
 
             if not gated.is_speech:
                 for ph in builder.on_silence(gated.silence_duration_s, now_s=wall_s):
+                    res = resolver.resolve(ph.text)
+                    ph.text = res.text
+                    ph.uncertain_tokens.extend(res.uncertain)
                     with queue_lock:
                         backlog.enqueue(ph)
     finally:
         for tok in asr.close():
             for ph in builder.push(tok, now_s=time.perf_counter() - t_wall_start):
+                res = resolver.resolve(ph.text)
+                ph.text = res.text
+                ph.uncertain_tokens.extend(res.uncertain)
                 with queue_lock:
                     backlog.enqueue(ph)
         for ph in builder.flush(now_s=time.perf_counter() - t_wall_start):
+            res = resolver.resolve(ph.text)
+            ph.text = res.text
+            ph.uncertain_tokens.extend(res.uncertain)
             with queue_lock:
                 backlog.enqueue(ph)
         stop_worker.set()

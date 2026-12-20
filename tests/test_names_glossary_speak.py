@@ -21,6 +21,7 @@ from engine.speak import apply_pronunciation_lexicon, trim_silence
 from engine.translate import (
     build_translation_messages,
     clean_translation_output,
+    guard_invented_events,
     slice_cached_suffix_tokens,
 )
 
@@ -142,4 +143,14 @@ def test_translation_messages_prefix_slicing_and_clean_output() -> None:
     )
     assert clean_translation_output("<think>unclosed reasoning...") == ("", True)
     assert clean_translation_output("<skip>") == ("", True)
+
+    assert guard_invented_events("Vai ter de trocar de camisola.", "Goal! What a strike!") == ("", True)
+    assert guard_invented_events("Remate à baliza!", "Shot on target!") == ("Shot on target!", False)
+    assert guard_invented_events("Golo do Sporting!", "Goal! Sporting score!") == (
+        "Goal! Sporting score!",
+        False,
+    )
+    assert guard_invented_events("Não passa por Rão.", "No penalty.") == ("", True)
+    assert guard_invented_events("Não há penálti.", "No penalty.") == ("No penalty.", False)
+
 
