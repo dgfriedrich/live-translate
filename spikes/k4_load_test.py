@@ -42,6 +42,9 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
     parser.add_argument("--minutes", type=float, default=15.0, help="Total run duration in minutes")
     parser.add_argument("--preset", choices=["ultra", "fast", "balanced"], default=None)
+    parser.add_argument("--asr-model", default=None, help="Override ASR model ID")
+    parser.add_argument("--delay-ms", type=int, default=None, help="Override ASR streaming delay ms")
+    parser.add_argument("--language", default="pt-PT", help="Language hint for streaming ASR")
     parser.add_argument("--translator", default=None, help="Override translator model ID")
     parser.add_argument("--out-wav", type=Path, default=Path("outputs/k4_english.wav"))
     args = parser.parse_args()
@@ -49,13 +52,15 @@ def main() -> None:
     cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     preset_name = args.preset or cfg["preset"]
     preset = PresetConfig(name=preset_name, **cfg["presets"][preset_name])
+    asr_model_id = args.asr_model or cfg["asr"]["model_id"]
+    delay_ms = args.delay_ms if args.delay_ms is not None else cfg["asr"]["transcription_delay_ms"]
     translator_id = args.translator or cfg["translator"]["model_id"]
 
     clip = load_mono_16k(args.audio, target_sr=16000)
     total_s = args.minutes * 60.0
     print(
         f"[K4] Starting {args.minutes:.1f} min load test | preset={preset_name} | "
-        f"ASR={cfg['asr']['model_id']} | MT={translator_id} | TTS={cfg['tts']['voice']}"
+        f"ASR={asr_model_id} ({delay_ms}ms) | MT={translator_id} | TTS={cfg['tts']['voice']}"
     )
 
     ctx = (
@@ -73,9 +78,9 @@ def main() -> None:
         hangover_ms=cfg["audio"]["vad_silence_hangover_ms"],
     )
     asr = RotatingStreamingASR(
-        VoxtralMLXBackend(cfg["asr"]["model_id"]),
+        VoxtralMLXBackend(asr_model_id, language=args.language),
         executor=executor,
-        transcription_delay_ms=cfg["asr"]["transcription_delay_ms"],
+        transcription_delay_ms=delay_ms,
         max_tokens=cfg["asr"]["max_tokens"],
         soft_rotate_after_s=cfg["asr"]["soft_rotate_after_s"],
         hard_rotate_after_s=cfg["asr"]["hard_rotate_after_s"],

@@ -287,11 +287,18 @@ class RotatingStreamingASR:
         return tokens
 
 
-class VoxtralMLXBackend:
-    """Real Apple Silicon MLX backend wrapping mlx-audio Voxtral-Mini-4B-Realtime."""
+class MLXStreamingASRBackend:
+    """Apple Silicon MLX streaming ASR backend (supports Nemotron 3.5 0.6B and Voxtral Realtime)."""
 
-    def __init__(self, model_id: str = "mlx-community/Voxtral-Mini-4B-Realtime-2602-4bit") -> None:
+    def __init__(
+        self,
+        model_id: str = "mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit",
+        *,
+        language: str | None = "pt-PT",
+    ) -> None:
         self.model_id = model_id
+        self.language = language
+        self.resolved_language: str | None = None
         self._model = None
 
     def load(self) -> None:
@@ -304,16 +311,44 @@ class VoxtralMLXBackend:
     def create_session(
         self,
         *,
-        transcription_delay_ms: int = 480,
+        transcription_delay_ms: int = 320,
         max_tokens: int = 16384,
     ) -> StreamingASRSession:
         self.load()
         assert self._model is not None
         factory = self._model.create_streaming_session
         sig = inspect.signature(factory)
-        kwargs: dict[str, int] = {}
+        base_kwargs: dict[str, object] = {}
         if "transcription_delay_ms" in sig.parameters:
-            kwargs["transcription_delay_ms"] = transcription_delay_ms
+            base_kwargs["transcription_delay_ms"] = transcription_delay_ms
         if "max_tokens" in sig.parameters:
-            kwargs["max_tokens"] = max_tokens
-        return factory(**kwargs)
+            base_kwargs["max_tokens"] = max_tokens
+
+        if "language" not in sig.parameters or not self.language:
+            return factory(**base_kwargs)
+
+        # Try exact locale first, then bare code, then pt-BR / auto if model rejects unknown locale
+        candidates = [self.resolved_language] if self.resolved_language else []
+        for lang in (self.language, self.language.split("-")[0], "pt-BR", "auto"):
+            if lang and lang not in candidates:
+                candidates.append(lang)
+
+        last_err: Exception | None = None
+        for lang in candidates:
+            try:
+                sess = factory(language=lang, **base_kwargs)
+                if self.resolved_language != lang:
+                    self.resolved_language = lang
+                    print(f"[ASR] {self.model_id} using language={lang!r}")
+                return sess
+            except (ValueError, KeyError) as exc:
+                last_err = exc
+                continue
+        raise RuntimeError(
+            f"Failed to create streaming session for {self.model_id} with languages {candidates}: {last_err}"
+        )
+
+
+# Backwards-compatible alias
+VoxtralMLXBackend = MLXStreamingASRBackend
+

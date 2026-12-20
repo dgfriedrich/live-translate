@@ -44,7 +44,8 @@ def main() -> None:
         default="mlx-community/Voxtral-Mini-4B-Realtime-2602-4bit",
         help="MLX streaming ASR model ID",
     )
-    parser.add_argument("--delay-ms", type=int, default=480, help="Voxtral transcription delay ms (480 or 960)")
+    parser.add_argument("--delay-ms", type=int, default=480, help="Streaming delay ms (320/560 for Nemotron, 480/960 for Voxtral)")
+    parser.add_argument("--language", default="pt-PT", help="Language hint for multilingual streaming models")
     parser.add_argument("--crowd-only", action="store_true", help="Assert zero hallucinated words on crowd clip")
     parser.add_argument("--out-txt", type=Path, default=None, help="Optional path to save recognized transcript")
     args = parser.parse_args()
@@ -64,7 +65,7 @@ def main() -> None:
         print(f"[K2] Loaded {len(squad_names)} match entities (teams/coaches/players) for NameResolver")
 
     gate = SpeechGate(sample_rate=16000)
-    backend = VoxtralMLXBackend(model_id=args.model)
+    backend = VoxtralMLXBackend(model_id=args.model, language=args.language)
     asr = RotatingStreamingASR(backend, transcription_delay_ms=args.delay_ms)
     resolver = NameResolver(squad_names)
 
