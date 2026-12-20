@@ -109,17 +109,33 @@ def main() -> None:
         executor=executor,
     )
 
-    # Preload & warm up ALL models (ASR + MT + TTS) before starting real-time clock
-    print("[K4] Preloading ASR, MT, and TTS models onto Apple Silicon unified memory...")
+    # Preload & warm up ALL models (including one dummy Metal forward pass each)
+    # before starting the real-time clock so one-time shader compilation is excluded.
+    print("[K4] Preloading & compiling MLX Metal shaders (ASR + MT + TTS)...")
     asr.warmup()
+    _warmup_audio = np.zeros(16000, dtype=np.float32)
+    asr.feed_and_step(_warmup_audio, silence_duration_s=1.0)
+    asr.close()
+    asr._stream_samples_fed = 0
+    asr.warmup()
+
     translator.load()
     translator.set_match_context(ctx, sys_prompt)
+    from engine.protocols import Phrase as _WarmupPhrase
+
+    translator.translate(
+        _WarmupPhrase(text="Começa o jogo.", t_start=0.0, t_end=0.5, t_ready=0.5),
+        [],
+    )
     speaker.load()
+    speaker.synthesize("Kick off.", speed=1.0)
     executor.reset_metrics()
+    print("[K4] Warmup complete. Starting 1x real-time stream...")
 
     stop_worker = threading.Event()
     queue_lock = threading.Lock()
     history: list[tuple[str, str]] = []
+    transcript_log: list[str] = []
     l_starts: list[float] = []
     l_ends: list[float] = []
     mt_times: list[float] = []
@@ -151,8 +167,14 @@ def main() -> None:
             )
             tts_times.append(chunk.tts_ms)
             play_ready_s = time.perf_counter() - t_wall_start
-            l_starts.append(max(0.0, play_ready_s - tr.t_start))
-            l_ends.append(max(0.0, play_ready_s - tr.t_end))
+            l_start_val = max(0.0, play_ready_s - tr.t_start)
+            l_end_val = max(0.0, play_ready_s - tr.t_end)
+            l_starts.append(l_start_val)
+            l_ends.append(l_end_val)
+            transcript_log.append(
+                f"[{play_ready_s:6.1f}s | L_end={l_end_val:.2f}s | MT={tr.mt_ms:.0f}ms | TTS={chunk.tts_ms:.0f}ms] "
+                f"PT: {decision.phrase.text}  =>  EN: {tr.english_gb}"
+            )
             if len(chunk.audio):
                 output_audio.append(chunk.audio)
 
@@ -243,6 +265,11 @@ def main() -> None:
         args.out_wav.parent.mkdir(parents=True, exist_ok=True)
         sf.write(str(args.out_wav), np.concatenate(output_audio), speaker.sample_rate)
         print(f"Saved English WAV : {args.out_wav}")
+    if transcript_log:
+        log_path = args.out_wav.with_suffix(".txt")
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("\n".join(transcript_log) + "\n", encoding="utf-8")
+        print(f"Saved Transcript  : {log_path}")
 
     passed = max_asr_behind_s <= 0.50 and busy <= 0.70
     print(f"VERDICT           : {'PASS' if passed else 'FAIL (try Qwen3-1.7B-4bit or balanced preset)'}")
