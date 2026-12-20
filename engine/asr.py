@@ -90,6 +90,9 @@ class RotatingStreamingASR:
 
         self._recent_words: deque[str] = deque(maxlen=16)
         self._pending_dedup_words = 0
+        self._word_buf: str = ""
+        self._word_t_start: float = 0.0
+        self._word_t_end: float = 0.0
 
     def _run_gpu(self, fn):
         if self.executor is not None:
@@ -107,6 +110,7 @@ class RotatingStreamingASR:
         self._session_samples_fed = 0
         self._session_origin_s = origin_s
         self._session_tokens_emitted = 0
+        self._word_buf = ""
         return session
 
     def _append_ring(self, frame: np.ndarray) -> None:
@@ -126,6 +130,30 @@ class RotatingStreamingASR:
             concat = concat[-self._overlap_max_samples :]
         return concat
 
+    def _emit_word(self, word: str, t_start: float, t_end: float) -> list[TranscriptToken]:
+        clean = word.strip()
+        if not clean:
+            return []
+        words = [clean]
+        if self._pending_dedup_words > 0:
+            words = deduplicate_overlap(list(self._recent_words), words)
+            stripped = 1 - len(words)
+            self.stats.overlap_words_stripped += stripped
+            self._pending_dedup_words = max(0, self._pending_dedup_words - 1)
+            if not words:
+                return []
+        self._recent_words.append(words[0])
+        return [TranscriptToken(text=words[0], t_start=t_start, t_end=t_end)]
+
+    def _flush_word_buf(self) -> list[TranscriptToken]:
+        if not self._word_buf:
+            return []
+        word = self._word_buf
+        t_start = self._word_t_start
+        t_end = self._word_t_end
+        self._word_buf = ""
+        return self._emit_word(word, t_start, t_end)
+
     def _drain_current_session(self) -> list[TranscriptToken]:
         if self._session is None:
             return []
@@ -137,9 +165,11 @@ class RotatingStreamingASR:
             guard += 1
             deltas = self._run_gpu(lambda: sess.step(max_decode_tokens=8))
             tokens.extend(self._wrap_deltas(deltas))
+        tokens.extend(self._flush_word_buf())
         return tokens
 
     def _wrap_deltas(self, deltas: list[str]) -> list[TranscriptToken]:
+        """Assemble BPE subword deltas (preserving leading whitespace boundaries) into whole words."""
         emitted: list[TranscriptToken] = []
         for raw in deltas:
             self._session_tokens_emitted += 1
@@ -150,23 +180,29 @@ class RotatingStreamingASR:
                 - self.delay_s,
             )
             t_start = max(0.0, t_end - self.token_duration_s)
-            text = raw.strip()
-            if not text:
+            if not raw:
                 continue
 
-            words = text.split()
-            if self._pending_dedup_words > 0:
-                before = len(words)
-                words = deduplicate_overlap(list(self._recent_words), words)
-                stripped = before - len(words)
-                self.stats.overlap_words_stripped += stripped
-                self._pending_dedup_words = max(0, self._pending_dedup_words - before)
-                if not words:
-                    continue
+            starts_ws = raw[0].isspace()
+            ends_ws = raw[-1].isspace()
+            parts = raw.split()
 
-            for w in words:
-                self._recent_words.append(w)
-            emitted.append(TranscriptToken(text=" ".join(words), t_start=t_start, t_end=t_end))
+            if starts_ws:
+                emitted.extend(self._flush_word_buf())
+
+            for idx, part in enumerate(parts):
+                if idx == 0 and not starts_ws and self._word_buf:
+                    self._word_buf += part
+                    self._word_t_end = t_end
+                else:
+                    emitted.extend(self._flush_word_buf())
+                    self._word_buf = part
+                    self._word_t_start = t_start
+                    self._word_t_end = t_end
+
+            if ends_ws:
+                emitted.extend(self._flush_word_buf())
+
         return emitted
 
     def _rotate(self, *, hard: bool, unexpected_done: bool = False) -> list[TranscriptToken]:
@@ -228,6 +264,8 @@ class RotatingStreamingASR:
 
         deltas = self._run_gpu(lambda: self._session.step(max_decode_tokens=max_decode_tokens))  # type: ignore[union-attr]
         out.extend(self._wrap_deltas(deltas))
+        if silence_duration_s >= 0.25:
+            out.extend(self._flush_word_buf())
         return out
 
     def close(self) -> list[TranscriptToken]:

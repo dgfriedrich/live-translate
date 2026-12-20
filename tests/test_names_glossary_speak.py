@@ -20,12 +20,28 @@ from engine.speak import apply_pronunciation_lexicon, trim_silence
 
 
 def test_name_resolver_fixes_phonetic_typos_without_touching_stopwords() -> None:
-    resolver = NameResolver(["Viktor Gyökeres", "Francisco Trincão", "Morten Hjulmand"])
+    resolver = NameResolver(
+        [
+            "Viktor Gyökeres",
+            "Francisco Trincão",
+            "Morten Hjulmand",
+            "Serhou Guirassy",
+            "Nico Schlotterbeck",
+            "Borussia Dortmund",
+        ]
+    )
     res = resolver.resolve("Grande remate de Giokeres para a baliza com passe de Trincao!")
     assert "Gyökeres" in res.text
     assert "Trincão" in res.text
     assert "baliza" in res.text
     assert len(res.replacements) == 2
+
+    dazn = resolver.resolve(
+        "Tínhamos ali o Guiraci. Oferece a bola a Nico Schlatterbeck. Lançamentos para o Porúcia Dortmund."
+    )
+    assert "Guirassy" in dazn.text
+    assert "Nico Schlotterbeck" in dazn.text
+    assert "Borussia Dortmund" in dazn.text
 
 
 def test_glossary_distinguishes_golo_from_baliza() -> None:
