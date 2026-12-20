@@ -14,7 +14,13 @@ dependencies = [
     # Apple Silicon MLX stack (installed automatically on macOS arm64)
     "mlx-audio>=0.6.12; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "mlx-lm>=0.32.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "misaki[en]>=0.9.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    # Install misaki English G2P deps explicitly without spacy-curated-transformers
+    # (spacy-curated-transformers calls torch.jit.script, removed in torch 2.16+)
+    "misaki>=0.9.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "espeakng-loader; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "num2words; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "phonemizer-fork; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "spacy; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "soundfile>=0.12.1",
 ]
 
@@ -50,3 +56,10 @@ asyncio_default_fixture_loop_scope = "function"
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+
+[tool.uv]
+exclude-dependencies = [
+    "spacy-curated-transformers",
+    "curated-transformers",
+]
+
